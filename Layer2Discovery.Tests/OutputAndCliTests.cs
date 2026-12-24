@@ -106,6 +106,45 @@ public class NeighborPrinterTests
     }
 
     [Fact]
+    public void FramesSentByThisComputerAreLabelledAndCountedSeparately()
+    {
+        var text = new StringWriter();
+        var printer = new NeighborPrinter(text, json: false, every: false) { LocalMac = SourceMacText.ToUpperInvariant() };
+
+        var fromNeighbour = Lldp(Tlv(5, A("sw1")));
+        fromNeighbour[11] ^= 0xFF; // a different source address
+
+        Assert.True(printer.Handle(Lldp(Tlv(5, A("my-laptop"))), When, "Ethernet"));
+        Assert.Equal(0, printer.ShownFromNeighbors);
+        Assert.True(printer.Handle(fromNeighbour, When, "Ethernet"));
+
+        Assert.Equal(2, printer.Received);
+        Assert.Equal(1, printer.SentByThisComputer);
+        Assert.Equal(2, printer.Shown);
+        Assert.Equal(1, printer.ShownFromNeighbors);
+
+        string[] headers = text.ToString().Split('\n').Where(l => l.StartsWith('[')).ToArray();
+        Assert.EndsWith("LLDP from 00:11:22:33:44:55 (this computer) on Ethernet", headers[0]);
+        Assert.EndsWith("LLDP from 00:11:22:33:44:aa on Ethernet", headers[1]);
+    }
+
+    [Fact]
+    public void JsonMarksFramesSentByThisComputer()
+    {
+        var json = new StringWriter();
+        var printer = new NeighborPrinter(json, json: true, every: true) { LocalMac = SourceMacText };
+        printer.Handle(Lldp(), When, null);
+        printer.LocalMac = null;
+        printer.Handle(Lldp(), When, null);
+
+        string[] lines = json.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        using var own = JsonDocument.Parse(lines[0]);
+        using var other = JsonDocument.Parse(lines[1]);
+        Assert.True(own.RootElement.GetProperty("thisComputer").GetBoolean());
+        Assert.False(other.RootElement.TryGetProperty("thisComputer", out _));
+    }
+
+    [Fact]
     public void EveryShowsRepeats()
     {
         var printer = new NeighborPrinter(new StringWriter(), json: false, every: true);

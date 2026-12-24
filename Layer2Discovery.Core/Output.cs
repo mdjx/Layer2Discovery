@@ -7,11 +7,13 @@ namespace Layer2Discovery.Core;
 /// <summary>Renders a decoded neighbour as aligned text for a terminal.</summary>
 public static class TextOutput
 {
-    public static string Format(Neighbor neighbor, DateTimeOffset timestamp, string? interfaceName)
+    /// <param name="fromThisComputer">The frame was sent by the capturing machine itself, not received.</param>
+    public static string Format(Neighbor neighbor, DateTimeOffset timestamp, string? interfaceName, bool fromThisComputer = false)
     {
         var sb = new StringBuilder();
         sb.Append('[').Append(timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("] ");
         sb.Append(neighbor.ProtocolName).Append(" from ").Append(neighbor.SourceMac);
+        if (fromThisComputer) sb.Append(" (this computer)");
         if (neighbor.VlanId is { } vlan) sb.Append(" (VLAN tag ").Append(vlan).Append(')');
         if (!string.IsNullOrEmpty(interfaceName)) sb.Append(" on ").Append(Fmt.Sanitize(interfaceName));
         sb.Append('\n');
@@ -56,7 +58,8 @@ public static class JsonOutput
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static string Format(Neighbor neighbor, DateTimeOffset timestamp, string? interfaceName)
+    /// <param name="fromThisComputer">The frame was sent by the capturing machine itself, not received.</param>
+    public static string Format(Neighbor neighbor, DateTimeOffset timestamp, string? interfaceName, bool fromThisComputer = false)
     {
         using var stream = new MemoryStream();
         using (var w = new Utf8JsonWriter(stream, Options))
@@ -66,6 +69,7 @@ public static class JsonOutput
             w.WriteString("protocol", neighbor.ProtocolName);
             if (!string.IsNullOrEmpty(interfaceName)) w.WriteString("interface", interfaceName);
             w.WriteString("sourceMac", neighbor.SourceMac);
+            if (fromThisComputer) w.WriteBoolean("thisComputer", true);
             w.WriteString("destinationMac", neighbor.DestinationMac);
             if (neighbor.VlanId is { } vlan) w.WriteNumber("vlanTag", vlan);
 

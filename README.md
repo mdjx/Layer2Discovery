@@ -133,7 +133,20 @@ One object per line. `fields` keeps the order the device sent them in, and a nam
 {"timestamp":"2026-03-04T09:30:41.0000000+10:30","protocol":"CDP","interface":"Ethernet","sourceMac":"00:11:22:33:44:55","destinationMac":"01:00:0c:cc:cc:cc","fields":[{"name":"CDP Version","value":"2"},{"name":"Device ID","value":"sw-core-01.example.net"},{"name":"Port ID","value":"GigabitEthernet1/0/24"}]}
 ```
 
-`vlanTag` is present when the frame arrived with an 802.1Q tag, and `warnings` when part of the frame could not be parsed.
+`vlanTag` is present when the frame arrived with an 802.1Q tag, `warnings` when part of the frame could not be parsed, and `thisComputer` (always `true`) when the frame was sent by the computer running the tool.
+
+## Your own announcements
+
+Windows sends LLDP of its own, and the capture sees outgoing frames as well as incoming ones. An announcement whose source address is the adapter you are listening on is labelled `(this computer)`:
+
+```
+[2026-03-04 09:31:02] LLDP from aa:bb:cc:00:00:02 (this computer) on Ethernet
+  Chassis ID           : LAPTOP-1234 (locally assigned)
+  Port ID              : aa:bb:cc:00:00:02 (MAC address)
+  Time To Live         : 3601 s
+```
+
+This is what the switch learns about you. It does not count as a neighbour for `--once` or for the `--timeout` exit code.
 
 # What is decoded
 
@@ -181,9 +194,10 @@ To support another protocol, add a parser to `Layer2Discovery.Core` with its own
 
 # Limitations
 
-- CDP and LLDP are link-local: you see the device you are directly connected to. An unmanaged switch in between may pass the frames through, in which case you see whatever is upstream of it.
+- LLDP is not forwarded by switches, so an LLDP announcement is normally from the device you are plugged into. CDP is different: a switch that does not speak CDP floods it like any other multicast, so a CDP announcement can be from a Cisco device further upstream, and its Port ID is then that device's port, not yours. Nothing in a frame says how many hops it has travelled.
+- An unmanaged switch in between may pass LLDP through as well, in which case you see whatever is upstream of it.
 - A neighbour only announces itself every 30 to 60 seconds, so allow a minute or so after plugging in.
-- Wi-Fi adapters do not receive these frames.
+- Wi-Fi adapters are hidden by default because access points do not forward LLDP. CDP flooded by a non-Cisco access point can reach Wi-Fi clients; use `--all` to listen on a Wi-Fi adapter.
 - Some TLVs are named but shown as hex (listed above).
 - The Dell and Juniper TLV numbers come from vendor documentation and have not been checked against real devices. Type 9 is labelled as the 802.1ABdh Manifest TLV on the same basis.
 - CDP type `0x1009` is the second radio's channel on HP/Aruba access points, but Cisco IOS-XE switches send a `PID:...,VID:...,SN:...` inventory string in it. It is labelled by what it contains.

@@ -156,7 +156,9 @@ public static class Program
 
         try
         {
-            // NoCaptureLocal keeps frames this machine sends out of the capture.
+            // NoCaptureLocal only leaves out frames injected through Npcap. Frames Windows itself sends
+            // (its own LLDP announcements, for example) are still captured; those are recognised by
+            // their source address and labelled as coming from this computer.
             device.Open(mode: DeviceModes.Promiscuous | DeviceModes.NoCaptureLocal, read_timeout: ReadTimeoutMilliseconds);
         }
         catch (PcapException)
@@ -169,6 +171,8 @@ public static class Program
             status.WriteLine($"{adapter.Name} does not deliver Ethernet frames (link type {device.LinkType}), so CDP and LLDP cannot be seen on it.");
             return ExitError;
         }
+
+        printer.LocalMac = adapter.Mac ?? FormatMac(device.MacAddress);
 
         if (!options.NoFilter)
         {
@@ -192,7 +196,9 @@ public static class Program
             try
             {
                 if (options.Once && done.IsSet) return;
-                if (printer.Handle(e.Data, Timestamp(e.Header.Timeval), adapter.Name) && options.Once) done.Set();
+                printer.Handle(e.Data, Timestamp(e.Header.Timeval), adapter.Name);
+                // This computer's own announcements do not count as having found a neighbour.
+                if (options.Once && printer.ShownFromNeighbors > 0) done.Set();
             }
             catch (Exception ex)
             {
@@ -265,8 +271,9 @@ public static class Program
             return ExitError;
         }
 
-        status.WriteLine($"Stopped. {printer.Received} announcement(s) received, {printer.Shown} shown.");
-        return timedOut && printer.Received == 0 ? ExitNothingReceived : ExitOk;
+        string own = printer.SentByThisComputer > 0 ? $" ({printer.SentByThisComputer} sent by this computer)" : "";
+        status.WriteLine($"Stopped. {printer.Received} announcement(s) captured{own}, {printer.Shown} shown.");
+        return timedOut && printer.Received == printer.SentByThisComputer ? ExitNothingReceived : ExitOk;
     }
 
     private static int ReadFile(Options options, NeighborPrinter printer, TextWriter status)
@@ -299,6 +306,12 @@ public static class Program
         return ExitOk;
     }
 
+    private static string? FormatMac(System.Net.NetworkInformation.PhysicalAddress? address)
+    {
+        byte[]? bytes = address?.GetAddressBytes();
+        return bytes is { Length: 6 } ? string.Join(':', bytes.Select(b => b.ToString("x2"))) : null;
+    }
+
     private static DateTimeOffset Timestamp(PosixTimeval time) =>
         new DateTimeOffset(DateTime.SpecifyKind(time.Date, DateTimeKind.Utc)).ToLocalTime();
 }
@@ -311,11 +324,23 @@ internal sealed class NeighborPrinter(TextWriter output, bool json, bool every)
     private readonly HashSet<string> _seen = new();
     private readonly Lock _gate = new();
 
-    /// <summary>CDP and LLDP frames decoded so far.</summary>
+    /// <summary>
+    /// MAC address of the adapter being captured on (lower case, colon separated), if known.
+    /// Announcements with this source address were sent by this computer and are labelled as such.
+    /// </summary>
+    public string? LocalMac { get; set; }
+
+    /// <summary>CDP and LLDP frames decoded so far, including this computer's own.</summary>
     public int Received { get; private set; }
+
+    /// <summary>How many of <see cref="Received"/> were sent by this computer.</summary>
+    public int SentByThisComputer { get; private set; }
 
     /// <summary>Announcements written to the output.</summary>
     public int Shown { get; private set; }
+
+    /// <summary>How many of <see cref="Shown"/> came from another device.</summary>
+    public int ShownFromNeighbors { get; private set; }
 
     /// <summary>Returns true when the frame was an announcement and it was written out.</summary>
     public bool Handle(ReadOnlySpan<byte> frame, DateTimeOffset timestamp, string? interfaceName)
@@ -323,9 +348,12 @@ internal sealed class NeighborPrinter(TextWriter output, bool json, bool every)
         var neighbor = DiscoveryParser.Parse(frame);
         if (neighbor == null) return false;
 
+        bool fromThisComputer = LocalMac != null && string.Equals(neighbor.SourceMac, LocalMac, StringComparison.OrdinalIgnoreCase);
+
         lock (_gate)
         {
             Received++;
+            if (fromThisComputer) SentByThisComputer++;
 
             if (!every)
             {
@@ -335,15 +363,16 @@ internal sealed class NeighborPrinter(TextWriter output, bool json, bool every)
 
             if (json)
             {
-                output.WriteLine(JsonOutput.Format(neighbor, timestamp, interfaceName));
+                output.WriteLine(JsonOutput.Format(neighbor, timestamp, interfaceName, fromThisComputer));
             }
             else
             {
-                output.Write(TextOutput.Format(neighbor, timestamp, interfaceName));
+                output.Write(TextOutput.Format(neighbor, timestamp, interfaceName, fromThisComputer));
                 output.WriteLine();
             }
             output.Flush();
             Shown++;
+            if (!fromThisComputer) ShownFromNeighbors++;
             return true;
         }
     }
